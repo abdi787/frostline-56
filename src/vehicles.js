@@ -652,10 +652,21 @@ function buildRallyCarMesh(spec, textures, isPlayer) {
   const contactAO = new THREE.Mesh(aoGeo, aoMat);
   contactAO.renderOrder = 2;
 
+  // 11. Warm Forward Headlight Road Illumination (Player Car #56)
+  let headSpotLight = null;
+  if (isPlayer) {
+    headSpotLight = new THREE.SpotLight(0xffcf88, 18.0, 52, 0.56, 0.76, 1.45);
+    headSpotLight.position.set(0, 0.88, 2.2);
+    headSpotLight.target.position.set(0, -0.35, 19.0);
+    bodyGroup.add(headSpotLight);
+    bodyGroup.add(headSpotLight.target);
+  }
+
   return {
     root,
     bodyGroup,
     contactAO,
+    headSpotLight,
     wheels,
     mudflaps,
     exhaustFlames,
@@ -666,6 +677,8 @@ function buildRallyCarMesh(spec, textures, isPlayer) {
     bodyMat,
     accentPrimaryMat,
     accentSecondaryMat,
+    rimMat,
+    flapMat,
     tireMat,
     dirtLayer,
     dirtMesh,
@@ -716,6 +729,7 @@ export function createVehicleManager(scene, track, textures) {
       boostTimer: 0,
       driftTimer: 0,
       driftDist: 0,
+      currentDriftDist: 0,
       topSpeedKmh: 0,
       surface: 'SNOW',
       groundHeight: 0,
@@ -737,6 +751,7 @@ export function createVehicleManager(scene, track, textures) {
       events: {
         backfire: false,
         turboFlutter: false,
+        boostTriggered: false,
         landImpact: 0,
         bumpImpact: 0,
         shift: false,
@@ -942,16 +957,18 @@ export function createVehicleManager(scene, track, textures) {
   function stepCarPhysics(car, ctrl, dt, raceTime, totalLaps, isFreeRoam, allowDriving) {
     car.events.backfire = false;
     car.events.turboFlutter = false;
+    car.events.boostTriggered = false;
     car.events.landImpact = 0;
     car.events.bumpImpact = 0;
     car.events.shift = false;
 
-    const throttle = allowDriving ? clamp(ctrl.throttle, 0, 1) : 0;
-    const brake = allowDriving ? clamp(ctrl.brake, 0, 1) : (allowDriving ? 0 : 1);
+    const rawThrottle = clamp(ctrl.throttle, 0, 1);
+    const throttle = allowDriving ? rawThrottle : 0;
+    const brake = allowDriving ? clamp(ctrl.brake, 0, 1) : 1;
     const handbrake = allowDriving ? clamp(ctrl.handbrake, 0, 1) : 0;
     const steerIn = allowDriving ? clamp(ctrl.steer, -1, 1) : 0;
 
-    car.throttle = throttle;
+    car.throttle = allowDriving ? throttle : rawThrottle;
     car.brake = brake;
     car.handbrake = handbrake;
 
@@ -975,9 +992,9 @@ export function createVehicleManager(scene, track, textures) {
     const horizSpeed = Math.hypot(car.vel.x, car.vel.z);
 
     // Speed-sensitive steering curve
-    const maxSteer = lerp(0.56, 0.24, clamp(horizSpeed / 46, 0, 1));
+    const maxSteer = lerp(0.58, 0.25, clamp(horizSpeed / 48, 0, 1));
     const targetSteer = steerIn * maxSteer;
-    car.steerAngle = damp(car.steerAngle, targetSteer, 13.5, dt);
+    car.steerAngle = damp(car.steerAngle, targetSteer, 14.5, dt);
 
     // Airborne detection & ballistic gravity
     const clearance = car.pos.y - car.groundHeight;
@@ -1030,12 +1047,12 @@ export function createVehicleManager(scene, track, textures) {
     let latAccel = 0;
 
     if (!car.airborne) {
-      const boostMult = car.boostTimer > 0 ? 1.13 : 1.0;
-      const shiftDip = car.shiftTimer > 0 ? 0.55 : 1.0;
+      const boostMult = car.boostTimer > 0 ? 1.18 : 1.0;
+      const shiftDip = car.shiftTimer > 0 ? 0.62 : 1.0;
 
-      // Engine torque curve peaking in rally mid-range
+      // Snappy AWD rally torque curve peaking across launch & mid-range
       const speedRatio = clamp(Math.abs(vFwd) / surf.maxSpeed, 0, 1.15);
-      const engineForce = (21.5 * (1.0 - 0.58 * speedRatio * speedRatio)) * surf.accelMult * boostMult * shiftDip;
+      const engineForce = (25.2 * (1.0 - 0.54 * speedRatio * speedRatio)) * surf.accelMult * boostMult * shiftDip;
 
       if (throttle > 0.02) {
         longAccel += throttle * engineForce;
@@ -1044,15 +1061,15 @@ export function createVehicleManager(scene, track, textures) {
       // Brake vs Reverse logic
       if (brake > 0.02) {
         if (vFwd > 1.8) {
-          longAccel -= brake * 30.5 * surf.grip;
+          longAccel -= brake * 32.0 * surf.grip;
         } else if (allowDriving) {
           // Engage Reverse cleanly
-          longAccel -= brake * 12.5 * surf.accelMult;
+          longAccel -= brake * 14.0 * surf.accelMult;
         }
       }
 
       if (handbrake > 0.1 && Math.abs(vFwd) > 1.0) {
-        longAccel -= Math.sign(vFwd) * handbrake * 12.5 * surf.grip;
+        longAccel -= Math.sign(vFwd) * handbrake * 11.5 * surf.grip;
       }
 
       // Gravity component along road slope
@@ -1060,18 +1077,18 @@ export function createVehicleManager(scene, track, textures) {
       longAccel += slopeForward;
 
       // Aerodynamic + rolling snow/drift drag
-      const aeroDrag = 0.0042 * vFwd * Math.abs(vFwd);
-      const rollDrag = surf.rollingDrag * vFwd * (1.0 + Math.abs(vRight) * 0.08);
+      const aeroDrag = 0.0038 * vFwd * Math.abs(vFwd);
+      const rollDrag = surf.rollingDrag * vFwd * (1.0 + Math.abs(vRight) * 0.07);
       longAccel -= aeroDrag + rollDrag;
 
       // Lateral tire grip (bicycle / slip-angle rally model)
-      const effectiveLatGrip = surf.latGrip * (1.0 - handbrake * 0.68);
-      const latGripRate = (car.surface === 'ICE' ? 3.1 : 6.4) * effectiveLatGrip;
+      const effectiveLatGrip = surf.latGrip * (1.0 - handbrake * 0.66);
+      const latGripRate = (car.surface === 'ICE' ? 3.25 : 6.8) * effectiveLatGrip;
       latAccel = -vRight * latGripRate;
 
-      // Subtle AWD rally pull-out stability when applying throttle during a slide
-      if (throttle > 0.25 && Math.abs(vRight) > 2.2) {
-        longAccel += 1.8 * surf.grip;
+      // AWD rally pull-out stability when applying throttle during a slide
+      if (throttle > 0.25 && Math.abs(vRight) > 2.0) {
+        longAccel += 2.4 * surf.grip;
       }
 
       // Apply forward/right accelerations back to world XZ velocity
@@ -1079,7 +1096,7 @@ export function createVehicleManager(scene, track, textures) {
       const newVRight = vRight + latAccel * dt;
 
       // Clamp reverse & top speed softly
-      newVFwd = clamp(newVFwd, -15.0, surf.maxSpeed * boostMult + 4.0);
+      newVFwd = clamp(newVFwd, -15.5, surf.maxSpeed * boostMult + 4.5);
       if (Math.abs(newVFwd) < 0.08 && throttle < 0.02 && brake < 0.02) {
         newVFwd = 0;
       }
@@ -1087,12 +1104,12 @@ export function createVehicleManager(scene, track, textures) {
       car.vel.x = fwdX * newVFwd + rightX * newVRight;
       car.vel.z = fwdZ * newVFwd + rightZ * newVRight;
 
-      // Yaw dynamics: bicycle steering + Scandinavian flick handbrake rotation
+      // Yaw dynamics: crisp steering + Scandinavian flick handbrake rotation
       const dirSign = vFwd >= -0.4 ? 1 : -1;
-      const speedTurnScale = clamp(horizSpeed / 6.5, 0, 1);
-      const driftYawBoost = 1.0 + handbrake * 0.85 + (car.surface === 'ICE' ? 0.16 : 0);
-      const targetYawRate = car.steerAngle * 3.45 * speedTurnScale * dirSign * driftYawBoost;
-      const yawDamp = car.surface === 'ICE' ? 5.2 : 9.6;
+      const speedTurnScale = clamp(horizSpeed / 6.0, 0, 1);
+      const driftYawBoost = 1.0 + handbrake * 0.88 + (car.surface === 'ICE' ? 0.16 : 0);
+      const targetYawRate = car.steerAngle * 3.55 * speedTurnScale * dirSign * driftYawBoost;
+      const yawDamp = car.surface === 'ICE' ? 5.6 : 10.2;
       car.yawRate = damp(car.yawRate, targetYawRate, yawDamp, dt);
       car.yaw = wrapAngle(car.yaw + car.yawRate * dt);
     } else {
@@ -1105,27 +1122,27 @@ export function createVehicleManager(scene, track, textures) {
     car.pos.x += car.vel.x * dt;
     car.pos.z += car.vel.z * dt;
 
-    // Soft banked snow edge containment (smoothly nudges car back instead of brick walls)
+    // Smooth Snowbank Berm Containment (keeps cars cleanly off pine trees and sliding back onto stage!)
     const maxAllowedDist = _surfScratch.isLake > 0.35
-      ? _surfScratch.halfWidth + 24.0
-      : _surfScratch.halfWidth + 4.4;
+      ? _surfScratch.halfWidth + 22.0
+      : _surfScratch.halfWidth + 2.6;
     if (_surfScratch.distanceFromCenter > maxAllowedDist) {
       const overshoot = _surfScratch.distanceFromCenter - maxAllowedDist;
       const pushDir = _surfScratch.signedLateral >= 0 ? -1 : 1; // Push back toward centerline
       const nx = _surfScratch.rightX * pushDir;
       const nz = _surfScratch.rightZ * pushDir;
-      const pushStep = Math.min(overshoot * 0.45, 0.8);
+      const pushStep = Math.min(overshoot * 0.72, 1.35);
       car.pos.x += nx * pushStep;
       car.pos.z += nz * pushStep;
 
       const outwardVel = -(car.vel.x * nx + car.vel.z * nz);
       if (outwardVel > 0) {
-        car.vel.x += nx * outwardVel * 1.12;
-        car.vel.z += nz * outwardVel * 1.12;
-        // Soft snowbank drag scrub
+        car.vel.x += nx * outwardVel * 1.18;
+        car.vel.z += nz * outwardVel * 1.18;
+        // Soft snowbank scrub + subtle tangential alignment assist
         car.vel.x *= 0.94;
         car.vel.z *= 0.94;
-        if (outwardVel > 4.5) {
+        if (outwardVel > 4.2) {
           car.events.bumpImpact = clamp(outwardVel / 18, 0.15, 0.9);
         }
       }
@@ -1145,18 +1162,22 @@ export function createVehicleManager(scene, track, textures) {
     if (kmh > car.topSpeedKmh) car.topSpeedKmh = kmh;
 
     // Drift detection & clean drift-exit Turbo Boost reward
-    const isDrifting = !car.airborne && car.speed > 11.0 && Math.abs(car.slipAngle) > 0.22;
+    const isDrifting = !car.airborne && car.speed > 10.5 && Math.abs(car.slipAngle) > 0.20;
     if (isDrifting) {
       car.driftTimer += dt;
-      car.driftDist += car.speed * dt;
+      const dStep = car.speed * dt;
+      car.driftDist += dStep;
+      car.currentDriftDist += dStep;
     } else {
-      if (car.driftTimer > 0.95 && throttle > 0.5 && car.forwardSpeed > 13.0) {
-        car.boostTimer = 1.25;
+      if (car.driftTimer > 0.75 && throttle > 0.45 && car.forwardSpeed > 12.0) {
+        car.boostTimer = 1.45;
         car.events.turboFlutter = true;
+        car.events.boostTriggered = true;
         car.events.backfire = true;
-        car.backfireTimer = 0.16;
+        car.backfireTimer = 0.18;
       }
       car.driftTimer = 0;
+      car.currentDriftDist = 0;
     }
 
     // 6-Speed Automatic Gearbox & RPM simulation
@@ -1177,7 +1198,7 @@ export function createVehicleManager(scene, track, textures) {
     if (targetGear !== car.gear) {
       const upshift = targetGear > car.gear && car.gear >= 1;
       car.gear = targetGear;
-      car.shiftTimer = 0.11;
+      car.shiftTimer = 0.10;
       car.events.shift = true;
       if (upshift && car.rpm > 6200) {
         car.events.backfire = true;
@@ -1186,23 +1207,23 @@ export function createVehicleManager(scene, track, textures) {
     }
 
     // High-RPM lift-off turbo flutter & exhaust crackle
-    if (car.prevThrottle > 0.72 && throttle < 0.18 && car.rpm > 5600 && car.speed > 18) {
+    if (car.prevThrottle > 0.72 && car.throttle < 0.18 && car.rpm > 5400 && (car.speed > 16 || !allowDriving)) {
       car.events.turboFlutter = true;
       if (Math.random() < 0.68) {
         car.events.backfire = true;
         car.backfireTimer = 0.13;
       }
     }
-    car.prevThrottle = throttle;
+    car.prevThrottle = car.throttle;
 
     const gMin = car.gear > 1 ? GEAR_MAX_SPEEDS[car.gear - 1] * 0.55 : 0;
     const gMax = car.gear > 0 ? GEAR_MAX_SPEEDS[car.gear] : 16;
     const gearNorm = clamp((absFwd - gMin) / Math.max(gMax - gMin, 1), 0, 1.08);
     const wheelSlipRev = (throttle > 0.4 && (car.surface === 'ICE' || car.surface === 'DRIFT')) ? 750 : 0;
     const targetRpm = allowDriving
-      ? clamp(1450 + gearNorm * 6450 + throttle * 420 + wheelSlipRev, 1300, 8250)
-      : clamp(1400 + throttle * 3600, 1300, 6800);
-    car.rpm = damp(car.rpm, targetRpm, 11.5, dt);
+      ? clamp(1450 + gearNorm * 6450 + throttle * 450 + wheelSlipRev, 1300, 8250)
+      : clamp(1450 + rawThrottle * 5100, 1300, 7200);
+    car.rpm = damp(car.rpm, targetRpm, 12.5, dt);
 
     // Visual chassis pitch, roll & suspension heave response
     const targetPitch = clamp(-longAccel * 0.0055, -0.075, 0.085);
@@ -1480,11 +1501,33 @@ export function createVehicleManager(scene, track, textures) {
       // Stage 4: ground contact AO shadows
       rig.contactAO.visible = cars[i].active && stages.ao;
 
-      // Stage 10: volumetric headlight mist cones
+      // Stage 10: volumetric headlight mist cones + warm ground road illumination
       rig.beamGroup.visible = stages.volumetric;
       rig.beamMat.uniforms.uIntensity.value = mood.headlightIntensity;
       rig.beamMat.uniforms.uTime.value = elapsedTime;
+      if (rig.headSpotLight) {
+        rig.headSpotLight.intensity = mood.headlightIntensity * (stages.hdri ? 22.0 : 8.0);
+      }
     }
+  }
+
+  function setPlayerLivery(liveryPreset) {
+    const p = cars[0];
+    if (!p || !liveryPreset) return;
+    p.spec.baseColor = liveryPreset.baseColor;
+    p.spec.primaryAccent = liveryPreset.primaryAccent;
+    p.spec.secondaryAccent = liveryPreset.secondaryAccent;
+    p.spec.rimColor = liveryPreset.rimColor;
+
+    const prevMap = p.rig.bodyMat.map;
+    p.rig.bodyMat.map = createCarLiveryTexture(p.spec);
+    p.rig.bodyMat.needsUpdate = true;
+    if (prevMap && prevMap.dispose) prevMap.dispose();
+
+    p.rig.accentPrimaryMat.color.set(liveryPreset.primaryAccent);
+    p.rig.accentSecondaryMat.color.set(liveryPreset.secondaryAccent);
+    p.rig.rimMat.color.setHex(liveryPreset.rimColor);
+    p.rig.flapMat.color.set(liveryPreset.secondaryAccent);
   }
 
   function updateVolumetricTime(elapsedTime, mood) {
@@ -1513,6 +1556,7 @@ export function createVehicleManager(scene, track, textures) {
     resetCarToTrack,
     update,
     applyPipelineStages,
+    setPlayerLivery,
     updateVolumetricTime,
     getStandings,
   };

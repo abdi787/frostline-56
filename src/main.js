@@ -3,6 +3,7 @@ import {
   CAMERA_MODES,
   FIXED_DT,
   GAME_STATES,
+  HERO_LIVERIES,
   LAKE_Y,
   MAX_FRAME_DT,
   MOOD_PRESETS,
@@ -54,11 +55,12 @@ const supportsHalfFloat =
     Boolean(renderer.extensions.get('EXT_color_buffer_half_float')));
 const rtType = supportsHalfFloat ? THREE.HalfFloatType : THREE.UnsignedByteType;
 
-// Active quality & mood settings
+// Active quality, mood & car livery settings
 const MOOD_ORDER = ['dusk', 'noon', 'midnight'];
 const QUALITY_ORDER = ['auto', 'balanced', 'cinematic'];
 let currentMoodId = records.mood || 'dusk';
 let currentQualityId = records.quality || 'auto';
+let currentLiveryId = records.livery || 'classic';
 let currentMood = MOOD_PRESETS[currentMoodId];
 let currentQuality = QUALITY_PRESETS[currentQualityId];
 
@@ -371,17 +373,16 @@ function setMood(moodId) {
   saveRecords(records);
   bakeEnvironment(currentMood);
   applyAllPipelineStates();
-  ui.syncMoodAndQuality(currentMoodId, currentQualityId);
+  ui.syncMoodAndQuality(currentMoodId, currentQualityId, currentLiveryId);
 }
 
-function cycleQuality() {
-  const idx = (QUALITY_ORDER.indexOf(currentQualityId) + 1) % QUALITY_ORDER.length;
-  currentQualityId = QUALITY_ORDER[idx];
-  currentQuality = QUALITY_PRESETS[currentQualityId];
-  records.quality = currentQualityId;
+function setQuality(qualityId) {
+  if (!QUALITY_PRESETS[qualityId]) return;
+  currentQualityId = qualityId;
+  currentQuality = QUALITY_PRESETS[qualityId];
+  records.quality = qualityId;
   saveRecords(records);
 
-  // Recreate shadow map & render targets at new resolution
   if (sunLight.shadow.map) {
     sunLight.shadow.map.dispose();
     sunLight.shadow.map = null;
@@ -389,8 +390,23 @@ function cycleQuality() {
   sunLight.shadow.mapSize.set(currentQuality.shadowSize, currentQuality.shadowSize);
   createRenderTargets();
   applyAllPipelineStates();
-  ui.syncMoodAndQuality(currentMoodId, currentQualityId);
+  ui.syncMoodAndQuality(currentMoodId, currentQualityId, currentLiveryId);
   ui.showEventToast(`QUALITY: ${currentQuality.label}`, 1.4);
+}
+
+function cycleQuality() {
+  const idx = (QUALITY_ORDER.indexOf(currentQualityId) + 1) % QUALITY_ORDER.length;
+  setQuality(QUALITY_ORDER[idx]);
+}
+
+function setLivery(liveryId) {
+  if (!HERO_LIVERIES[liveryId]) return;
+  currentLiveryId = liveryId;
+  records.livery = liveryId;
+  saveRecords(records);
+  vehicles.setPlayerLivery(HERO_LIVERIES[liveryId]);
+  ui.syncMoodAndQuality(currentMoodId, currentQualityId, currentLiveryId);
+  audio.playUiClick(true);
 }
 
 // ============================================================================
@@ -404,6 +420,7 @@ let countdownTimer = 0;
 let lastCountdownStep = -1;
 let prevPlayerRank = 4;
 let prevPlayerLap = 1;
+let lastSectorIdx = 0;
 let cameraModeIdx = 0;
 let elapsedTime = 0;
 let accumulator = 0;
@@ -426,6 +443,7 @@ function beginSession(freeRoamMode, cfg) {
   raceTime = 0;
   prevPlayerRank = freeRoamMode ? 1 : 4;
   prevPlayerLap = 1;
+  lastSectorIdx = 0;
 
   vehicles.placeOnGrid(freeRoamMode);
   fx.reset();
@@ -442,7 +460,7 @@ function beginSession(freeRoamMode, cfg) {
   if (freeRoamMode) {
     gameState = GAME_STATES.RACING;
     ui.setGameState(gameState, true);
-    ui.showEventToast('FREE ROAM · PRESS P FOR PHOTO ORBIT', 2.4);
+    ui.showEventToast('FREE ROAM · TAP ❚❚ FOR PHOTO ORBIT', 2.2);
   } else {
     gameState = GAME_STATES.COUNTDOWN;
     countdownTimer = 3.2;
@@ -513,6 +531,14 @@ const ui = createUI(track, {
     audio.unlock();
     setMood(moodId);
   },
+  onSelectLivery(liveryId) {
+    audio.unlock();
+    setLivery(liveryId);
+  },
+  onSelectQuality(qualityId) {
+    audio.unlock();
+    setQuality(qualityId);
+  },
   onCycleQuality() {
     audio.unlock();
     cycleQuality();
@@ -530,6 +556,7 @@ const ui = createUI(track, {
   onToggleMute() {
     audio.unlock();
     audio.setMuted(!audio.isMuted());
+    ui.syncMuteUI(audio.isMuted());
   },
   onTogglePause() {
     enterPauseOrPhoto();
@@ -549,9 +576,11 @@ const ui = createUI(track, {
 });
 
 ui.syncRecords(records);
-ui.syncMoodAndQuality(currentMoodId, currentQualityId);
+vehicles.setPlayerLivery(HERO_LIVERIES[currentLiveryId] || HERO_LIVERIES.classic);
+ui.syncMoodAndQuality(currentMoodId, currentQualityId, currentLiveryId);
+ui.syncMuteUI(audio.isMuted());
 
-// Place cars on grid for the live orbiting Title Screen immediately
+// Place cars on grid for the live orbiting Main Menu immediately
 vehicles.placeOnGrid(false);
 applyAllPipelineStates();
 ui.setGameState(GAME_STATES.TITLE, false);
@@ -604,8 +633,14 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
+  if (code === 'KeyF') {
+    ui.toggleFullscreen();
+    return;
+  }
+
   if (code === 'KeyM') {
     audio.setMuted(!audio.isMuted());
+    ui.syncMuteUI(audio.isMuted());
     return;
   }
 
@@ -739,18 +774,25 @@ function updateCamera(dt) {
   const fz = Math.cos(car.yaw);
 
   if (gameState === GAME_STATES.TITLE) {
-    // Graceful cinematic orbit starting on front-3/4 hero angle showcasing car #56, spotlights & gantry
+    // Graceful cinematic orbit showcasing car #56 cleanly to the right of the Main Menu
     const angle = elapsedTime * 0.22 + car.yaw + 0.58;
-    const rad = 6.6;
+    const rad = window.innerWidth > window.innerHeight ? 6.8 : 7.4;
+    const isLandscape = window.innerWidth > window.innerHeight;
+    const leftShift = isLandscape ? 1.55 : 0.0;
+    const upShift = isLandscape ? 0.92 : 0.35;
     _camPosDes.set(
       car.pos.x + Math.sin(angle) * rad,
-      car.pos.y + 2.05 + Math.sin(elapsedTime * 0.45) * 0.25,
+      car.pos.y + 1.95 + Math.sin(elapsedTime * 0.45) * 0.22,
       car.pos.z + Math.cos(angle) * rad
     );
-    _camLookDes.set(car.pos.x, car.pos.y + 0.92, car.pos.z);
+    _camLookDes.set(
+      car.pos.x - Math.cos(angle) * leftShift,
+      car.pos.y + upShift,
+      car.pos.z + Math.sin(angle) * leftShift
+    );
     camPosCur.lerp(_camPosDes, clamp(dt * 5.0, 0, 1));
     camLookCur.lerp(_camLookDes, clamp(dt * 6.0, 0, 1));
-    camera.fov = damp(camera.fov, 52, 4, dt);
+    camera.fov = damp(camera.fov, isLandscape ? 50 : 56, 4, dt);
     camera.updateProjectionMatrix();
     camera.position.copy(camPosCur);
     camera.lookAt(camLookCur);
@@ -835,8 +877,9 @@ function updateCamera(dt) {
     dirZ /= dLen;
   }
 
-  const dist = lerp(7.0, 8.15, speedNorm) + (car.boostTimer > 0 ? 0.55 : 0);
-  const height = lerp(2.75, 3.15, speedNorm) - camLandingPunch;
+  const widePhone = camera.aspect > 1.85 && window.innerHeight < 520;
+  const dist = lerp(widePhone ? 6.4 : 7.0, widePhone ? 7.45 : 8.15, speedNorm) + (car.boostTimer > 0 ? 0.55 : 0);
+  const height = lerp(widePhone ? 2.45 : 2.75, widePhone ? 2.85 : 3.15, speedNorm) - camLandingPunch;
   _camPosDes.set(car.pos.x - dirX * dist, car.pos.y + height, car.pos.z - dirZ * dist);
 
   // Keep chase camera smoothly above snowbanks & terrain hills
@@ -845,13 +888,13 @@ function updateCamera(dt) {
     _camPosDes.y = _camSurf.height + 1.15;
   }
 
-  _camLookDes.set(car.pos.x + fx * 7.5, car.pos.y + 1.25, car.pos.z + fz * 7.5);
+  _camLookDes.set(car.pos.x + fx * 7.5, car.pos.y + (widePhone ? 1.12 : 1.25), car.pos.z + fz * 7.5);
 
   const posLambda = 8.5 + speedNorm * 4.5;
   camPosCur.lerp(_camPosDes, 1 - Math.exp(-posLambda * dt));
   camLookCur.lerp(_camLookDes, 1 - Math.exp(-14.0 * dt));
 
-  const targetFov = 60 + speedNorm * 13 + (car.boostTimer > 0 ? 4.5 : 0);
+  const targetFov = (widePhone ? 64 : 60) + speedNorm * 13 + (car.boostTimer > 0 ? 4.5 : 0);
   camera.fov = damp(camera.fov, targetFov, 5.5, dt);
   camera.updateProjectionMatrix();
   camera.position.copy(camPosCur);
@@ -888,7 +931,7 @@ function updateShadowFrustum() {
 }
 
 // ============================================================================
-// Player Control Polling (Keyboard + Responsive Mobile Touch)
+// Player Control Polling (Keyboard + Continuous Multi-Touch Slide-Steer)
 // ============================================================================
 const playerCtrl = { throttle: 0, brake: 0, steer: 0, handbrake: 0 };
 
@@ -896,13 +939,13 @@ function pollPlayerControls() {
   const t = ui.touchState;
   const gas = (keys.KeyW || keys.ArrowUp || t.gas) ? 1 : 0;
   const brk = (keys.KeyS || keys.ArrowDown || t.brake) ? 1 : 0;
-  const left = (keys.KeyA || keys.ArrowLeft || t.left) ? 1 : 0;
-  const right = (keys.KeyD || keys.ArrowRight || t.right) ? 1 : 0;
+  const keySteer = ((keys.KeyA || keys.ArrowLeft) ? 1 : 0) - ((keys.KeyD || keys.ArrowRight) ? 1 : 0);
+  const steer = keySteer !== 0 ? keySteer : (Math.abs(t.steerAnalog) > 0.01 ? t.steerAnalog : (t.left ? 1 : 0) - (t.right ? 1 : 0));
   const hb = (keys.Space || t.handbrake) ? 1 : 0;
 
   playerCtrl.throttle = gas;
   playerCtrl.brake = brk;
-  playerCtrl.steer = left - right;
+  playerCtrl.steer = clamp(steer, -1, 1);
   playerCtrl.handbrake = hb;
 }
 
@@ -1051,21 +1094,20 @@ function tick(now) {
     }
   }
 
-  // Handle 3-2-1-GO! Countdown
+  // Handle FIA Start Lights & 3-2-1-GO! Countdown
   if (gameState === GAME_STATES.COUNTDOWN) {
     countdownTimer -= dt;
     const step = Math.ceil(countdownTimer);
     if (step !== lastCountdownStep) {
       lastCountdownStep = step;
       if (step >= 1 && step <= 3) {
-        ui.showCountdown(String(step), false);
+        ui.showCountdown(step, String(step), false);
         audio.playCountdownBeep(false);
       } else if (step <= 0) {
-        ui.showCountdown('GO!', true);
+        ui.showCountdown(0, 'GO!', true);
         audio.playCountdownBeep(true);
         gameState = GAME_STATES.RACING;
         ui.setGameState(gameState, false);
-        // Clear GO! text cleanly via toast timer
         ui.showEventToast('STAGE 01 · GO!', 1.2);
       }
     }
@@ -1092,6 +1134,23 @@ function tick(now) {
         isFreeRoam,
         allowDrive
       );
+
+      // Drift-exit Turbo Boost & Sector announcements (both Race & Free Roam!)
+      if (gameState === GAME_STATES.RACING) {
+        const pCar = vehicles.playerCar;
+        if (pCar.events.boostTriggered) {
+          ui.showEventToast('DRIFT EXIT · TURBO BOOST!', 1.15);
+        }
+
+        const relT = ((pCar.splineT - track.startT) % 1 + 1) % 1;
+        const secIdx = relT > 0.72 ? 3 : relT > 0.50 ? 2 : relT > 0.28 ? 1 : 0;
+        if (secIdx !== lastSectorIdx && raceTime > 4.0) {
+          lastSectorIdx = secIdx;
+          if (secIdx === 1) ui.showEventToast('SECTOR 2 · ALPINE VALLEY', 1.6);
+          else if (secIdx === 2) ui.showEventToast('SECTOR 3 · FROZEN MIRROR LAKE', 1.9);
+          else if (secIdx === 3) ui.showEventToast('SECTOR 4 · SWITCHBACK CREST', 1.6);
+        }
+      }
 
       // Check race events (Overtake, Lap Complete, Finish!)
       if (gameState === GAME_STATES.RACING && !isFreeRoam) {

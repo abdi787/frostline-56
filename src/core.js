@@ -247,50 +247,85 @@ export const MOOD_PRESETS = {
   },
 };
 
+export const HERO_LIVERIES = {
+  classic: {
+    id: 'classic',
+    name: 'Classic Alpine',
+    baseColor: '#f2efe8',
+    primaryAccent: '#163566',
+    secondaryAccent: '#cc2233',
+    rimColor: 0xf0f2f6,
+  },
+  carbon: {
+    id: 'carbon',
+    name: 'Alpine Carbon',
+    baseColor: '#1f2633',
+    primaryAccent: '#cc2233',
+    secondaryAccent: '#f5a623',
+    rimColor: 0xd9dee6,
+  },
+  nordic: {
+    id: 'nordic',
+    name: 'Nordic Forest',
+    baseColor: '#144637',
+    primaryAccent: '#e89a22',
+    secondaryAccent: '#f2efe8',
+    rimColor: 0xd6b46c,
+  },
+  glacier: {
+    id: 'glacier',
+    name: 'Glacier Blue',
+    baseColor: '#eef5fc',
+    primaryAccent: '#0f65a3',
+    secondaryAccent: '#48c4ff',
+    rimColor: 0xf4f8fc,
+  },
+};
+
 export const SURFACE_SPECS = {
   SNOW: {
     id: 'SNOW',
     label: 'SNOW',
     cssClass: 'surf-snow',
-    grip: 1.0,
-    latGrip: 1.04,
-    rollingDrag: 0.015,
-    accelMult: 1.0,
-    maxSpeed: 50.5, // ~182 km/h
-    sprayAmount: 0.85,
+    grip: 1.04,
+    latGrip: 1.08,
+    rollingDrag: 0.013,
+    accelMult: 1.06,
+    maxSpeed: 52.0, // ~187 km/h
+    sprayAmount: 0.9,
   },
   ICE: {
     id: 'ICE',
     label: 'ICE',
     cssClass: 'surf-ice',
-    grip: 0.55,
-    latGrip: 0.44,
-    rollingDrag: 0.0045,
-    accelMult: 0.72,
-    maxSpeed: 52.5,
-    sprayAmount: 0.5,
+    grip: 0.58,
+    latGrip: 0.46,
+    rollingDrag: 0.004,
+    accelMult: 0.78,
+    maxSpeed: 54.0,
+    sprayAmount: 0.55,
   },
   DRIFT: {
     id: 'DRIFT',
     label: 'DRIFT',
     cssClass: 'surf-drift',
-    grip: 0.64,
-    latGrip: 0.72,
-    rollingDrag: 0.088,
-    accelMult: 0.64,
-    maxSpeed: 34.0,
-    sprayAmount: 1.55,
+    grip: 0.68,
+    latGrip: 0.76,
+    rollingDrag: 0.072,
+    accelMult: 0.72,
+    maxSpeed: 36.5,
+    sprayAmount: 1.6,
   },
   GRAVEL: {
     id: 'GRAVEL',
     label: 'GRAVEL',
     cssClass: 'surf-gravel',
-    grip: 1.14,
-    latGrip: 1.18,
-    rollingDrag: 0.022,
-    accelMult: 1.04,
-    maxSpeed: 49.0,
-    sprayAmount: 0.95,
+    grip: 1.16,
+    latGrip: 1.20,
+    rollingDrag: 0.020,
+    accelMult: 1.08,
+    maxSpeed: 50.5,
+    sprayAmount: 1.0,
   },
 };
 
@@ -559,7 +594,7 @@ export function loadRecords() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      return { bestLap: null, bestRace: null, quality: 'auto', mood: 'dusk' };
+      return { bestLap: null, bestRace: null, quality: 'auto', mood: 'dusk', livery: 'classic' };
     }
     const parsed = JSON.parse(raw);
     return {
@@ -567,9 +602,10 @@ export function loadRecords() {
       bestRace: typeof parsed.bestRace === 'number' ? parsed.bestRace : null,
       quality: parsed.quality && QUALITY_PRESETS[parsed.quality] ? parsed.quality : 'auto',
       mood: parsed.mood && MOOD_PRESETS[parsed.mood] ? parsed.mood : 'dusk',
+      livery: parsed.livery && HERO_LIVERIES[parsed.livery] ? parsed.livery : 'classic',
     };
   } catch {
-    return { bestLap: null, bestRace: null, quality: 'auto', mood: 'dusk' };
+    return { bestLap: null, bestRace: null, quality: 'auto', mood: 'dusk', livery: 'classic' };
   }
 }
 
