@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="description" content="FROSTLINE 56 — A 3D alpine snow rally racing game built in WebGL and Three.js with a live 12-stage interactive graphics pipeline." />
+  <title>FROSTLINE 56 — Alpine Snow Rally</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230e192b'/%3E%3Cpath d='M4 25 L13 9 L19 18 L23 12 L28 25 Z' fill='%23eef5ff'/%3E%3Crect x='4' y='25' width='24' height='3' fill='%23e03140'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="style.css" />
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="app">
+    <canvas id="game-canvas" aria-label="FROSTLINE 56 3D Alpine Snow Rally Viewport"></canvas>
+
+    <!-- WebGL context loss fallback -->
+    <div id="context-lost-banner" class="overlay-banner hidden" role="alert">
+      <div class="glass-card context-card">
+        <h2>WebGL Context Interrupted</h2>
+        <p>The graphics context was temporarily lost. Attempting automatic recovery, or reload to continue racing.</p>
+        <button id="btn-reload-page" class="btn btn-primary" type="button">RELOAD STAGE</button>
+      </div>
+    </div>
+
+    <!-- Before/After Baseline Comparison Indicator -->
+    <div id="compare-badge" class="compare-badge hidden" aria-live="polite">
+      <span class="dot"></span>
+      <span>LOW-POLY BASELINE COMPARE (RELEASE B TO RESTORE)</span>
+    </div>
+
+    <!-- Demo Cascade Stage Announcement Toast -->
+    <div id="cascade-toast" class="cascade-toast hidden" aria-live="polite">
+      <div class="cascade-step" id="cascade-step-num">STAGE 01 / 12</div>
+      <div class="cascade-title" id="cascade-step-title">Procedural Noise</div>
+      <div class="cascade-desc" id="cascade-step-desc">Sculpted fBM snow drifts, tire ruts &amp; multi-tiered alpine pines</div>
+    </div>
+
+    <!-- Center Event Notifications (Countdown / Wrong Way / Overtake / Split) -->
+    <div id="center-alerts" class="center-alerts" aria-live="polite">
+      <div id="countdown-display" class="countdown-display hidden">3</div>
+      <div id="wrong-way-banner" class="wrong-way-banner hidden">WRONG WAY — PRESS R TO RESET</div>
+      <div id="event-toast" class="event-toast hidden"></div>
+    </div>
+
+    <!-- TOP-CENTER 12-STAGE INTERACTIVE GRAPHICS PIPELINE BAR -->
+    <header id="pipeline-bar" class="pipeline-bar" aria-label="12-Stage Graphics Pipeline Controls">
+      <div class="pipeline-top-row">
+        <div class="pipeline-title-group">
+          <span class="pipeline-label">RENDER PIPELINE</span>
+          <span id="pipeline-count" class="pipeline-count">12 / 12</span>
+          <span id="pipeline-hover-name" class="pipeline-hover-name">All Stages Active</span>
+        </div>
+        <div class="pipeline-actions">
+          <button id="btn-preset-baseline" class="pipe-btn" type="button" title="Turn all 12 graphics stages OFF">BASELINE</button>
+          <button id="btn-preset-max" class="pipe-btn active" type="button" title="Turn all 12 graphics stages ON">CINEMATIC MAX</button>
+          <button id="btn-demo-cascade" class="pipe-btn pipe-btn-accent" type="button" title="Auto-enable stages 1 to 12 sequentially">DEMO CASCADE</button>
+          <button id="btn-hold-compare" class="pipe-btn" type="button" title="Hold B or hold button to compare against Low-Poly Baseline">HOLD [B]</button>
+          <button id="btn-mood-cycle" class="pipe-btn" type="button" title="Cycle lighting mood">DUSK</button>
+          <button id="btn-quality-cycle" class="pipe-btn" type="button" title="Cycle graphics quality">AUTO</button>
+        </div>
+      </div>
+      <div id="pipeline-segments" class="pipeline-segments" role="group" aria-label="Graphics Stages 1 to 12"></div>
+    </header>
+
+    <!-- IN-GAME HUD -->
+    <div id="hud" class="hud hidden">
+      <!-- Top-Left Race Badge -->
+      <section class="hud-top-left glass-panel" aria-label="Race Telemetry">
+        <div class="race-pos-block">
+          <span class="micro-label">POS</span>
+          <div class="pos-readout"><span id="hud-pos">P4</span><span id="hud-pos-total" class="pos-total">/4</span></div>
+        </div>
+        <div class="race-divider"></div>
+        <div class="race-meta-grid">
+          <div class="meta-cell">
+            <span class="micro-label">LAP</span>
+            <span id="hud-lap" class="mono-val">1 / 2</span>
+          </div>
+          <div class="meta-cell">
+            <span class="micro-label">TIME</span>
+            <span id="hud-time" class="mono-val">00:00.00</span>
+          </div>
+          <div class="meta-cell">
+            <span class="micro-label">DELTA</span>
+            <span id="hud-delta" class="mono-val delta-neutral">--.--</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Top-Right Co-Driver Pace Note + Minimap + Quick Actions -->
+      <aside class="hud-top-right" aria-label="Co-Driver Notes and Track Map">
+        <div class="quick-icon-row">
+          <button id="btn-cam" class="icon-btn" type="button" title="Cycle Camera (C)">CAM: CHASE</button>
+          <button id="btn-mute" class="icon-btn" type="button" title="Toggle Audio (M)">SFX ON</button>
+          <button id="btn-pause" class="icon-btn" type="button" title="Pause / Photo Mode (P)">PAUSE [P]</button>
+        </div>
+        <div id="pace-note-card" class="pace-note-card glass-panel">
+          <div id="pace-arrow-wrap" class="pace-arrow-wrap sev-6">
+            <svg id="pace-arrow-svg" viewBox="0 0 48 48" width="38" height="38" aria-hidden="true"></svg>
+          </div>
+          <div class="pace-text-col">
+            <div class="pace-header-row">
+              <span id="pace-call" class="pace-call">STRAIGHT</span>
+              <span id="pace-dist" class="pace-dist mono-val">120m</span>
+            </div>
+            <div id="pace-tags" class="pace-tags"></div>
+          </div>
+        </div>
+        <div class="minimap-panel glass-panel">
+          <canvas id="minimap-canvas" width="168" height="148" aria-label="Circuit Minimap"></canvas>
+          <span class="minimap-caption">STAGE 01 · 2.8 KM</span>
+        </div>
+      </aside>
+
+      <!-- Bottom-Left Key Hints (Desktop) -->
+      <div class="hud-bottom-left desktop-only">
+        <div class="key-hint-bar glass-panel">
+          <span><kbd>WASD</kbd>/<kbd>↑↓←→</kbd> Drive</span>
+          <span><kbd>SPACE</kbd> Handbrake</span>
+          <span><kbd>R</kbd> Reset</span>
+          <span><kbd>C</kbd> Cam</span>
+          <span><kbd>B</kbd> Compare</span>
+          <span><kbd>1</kbd>-<kbd>=</kbd> FX</span>
+        </div>
+      </div>
+
+      <!-- Bottom-Right Radial Tachometer, Speed, Gear & Surface Badge -->
+      <section class="hud-bottom-right" aria-label="Vehicle Instrument Cluster">
+        <div class="cluster-panel glass-panel">
+          <div class="cluster-meta-strip">
+            <span id="surface-badge" class="surface-badge surf-snow">SNOW</span>
+            <div class="boost-meter-wrap" title="Drift Exit Turbo Boost">
+              <span class="micro-label">TURBO</span>
+              <div class="boost-bar"><div id="boost-fill" class="boost-fill"></div></div>
+            </div>
+          </div>
+          <div class="tach-wrap">
+            <canvas id="tach-canvas" width="196" height="142" aria-label="Tachometer"></canvas>
+            <div class="tach-center-readout">
+              <div id="hud-gear" class="hud-gear">1</div>
+              <div id="hud-speed" class="hud-speed mono-val">0</div>
+              <div class="hud-unit">KM/H</div>
+            </div>
+          </div>
+          <div class="drift-readout-row">
+            <span class="micro-label">DRIFT</span>
+            <span id="hud-drift" class="mono-val">0 m</span>
+            <span class="micro-label">FPS</span>
+            <span id="hud-fps" class="mono-val">60</span>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- TITLE SCREEN OVERLAY -->
+    <main id="title-overlay" class="title-overlay">
+      <div class="title-shell">
+        <div class="title-brand">
+          <div class="stage-eyebrow">STAGE 01 · ALPINE CIRCUIT · 2.8 KM</div>
+          <h1 class="game-title">FROSTLINE <span class="title-num">56</span></h1>
+          <p class="game-tagline">Procedural WebGL Alpine Snow Rally &amp; Live 12-Stage Render Pipeline</p>
+        </div>
+
+        <div class="title-panel glass-card">
+          <div class="title-actions-primary">
+            <button id="btn-start-race" class="btn btn-primary" type="button">START RACE</button>
+            <button id="btn-free-roam" class="btn btn-secondary" type="button">FREE ROAM / PHOTO</button>
+          </div>
+
+          <div class="title-config-grid">
+            <div class="config-row">
+              <span class="config-label">RACE LENGTH</span>
+              <div class="seg-group" id="lap-selector">
+                <button class="seg-btn" data-laps="1" type="button">1 LAP</button>
+                <button class="seg-btn active" data-laps="2" type="button">2 LAPS</button>
+                <button class="seg-btn" data-laps="3" type="button">3 LAPS</button>
+              </div>
+            </div>
+
+            <div class="config-row">
+              <span class="config-label">START GRAPHICS</span>
+              <div class="seg-group" id="start-pipe-selector">
+                <button class="seg-btn active" data-mode="max" type="button">CINEMATIC MAX</button>
+                <button class="seg-btn" data-mode="baseline" type="button">LOW-POLY BASELINE</button>
+                <button class="seg-btn" data-mode="cascade" type="button">LIVE CASCADE</button>
+              </div>
+            </div>
+
+            <div class="config-row">
+              <span class="config-label">ATMOSPHERE</span>
+              <div class="seg-group" id="mood-selector">
+                <button class="seg-btn active" data-mood="dusk" type="button">ALPINE DUSK</button>
+                <button class="seg-btn" data-mood="noon" type="button">ARCTIC NOON</button>
+                <button class="seg-btn" data-mood="midnight" type="button">MIDNIGHT BLIZZARD</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="records-strip">
+            <div class="record-item">
+              <span class="micro-label">BEST LAP</span>
+              <span id="pb-best-lap" class="mono-val">--:--.--</span>
+            </div>
+            <div class="record-item">
+              <span class="micro-label">BEST 2-LAP RACE</span>
+              <span id="pb-best-race" class="mono-val">--:--.--</span>
+            </div>
+            <div class="record-item">
+              <span class="micro-label">GRID POSITION</span>
+              <span class="mono-val">P4 · CAR #56</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- PAUSE / PHOTO MODE OVERLAY -->
+    <div id="pause-overlay" class="pause-overlay hidden" role="dialog" aria-label="Pause and Photo Mode">
+      <div class="pause-panel glass-card">
+        <div class="pause-header">
+          <div>
+            <div class="micro-label">FROSTLINE 56</div>
+            <h2 id="pause-title">PAUSED · PHOTO ORBIT</h2>
+          </div>
+          <span class="pause-hint">Drag viewport to orbit · Scroll to zoom</span>
+        </div>
+        <div class="pause-buttons">
+          <button id="btn-resume" class="btn btn-primary" type="button">RESUME</button>
+          <button id="btn-photo-clean" class="btn btn-secondary" type="button">HIDE UI [H]</button>
+          <button id="btn-restart-race" class="btn btn-secondary" type="button">RESTART</button>
+          <button id="btn-back-title" class="btn btn-ghost" type="button">MAIN MENU</button>
+        </div>
+      </div>
+      <button id="btn-exit-clean-photo" class="btn-exit-clean hidden" type="button">SHOW UI [H] · RESUME [P]</button>
+    </div>
+
+    <!-- PODIUM / FINISH SCREEN -->
+    <div id="podium-overlay" class="podium-overlay hidden" role="dialog" aria-label="Race Results">
+      <div class="podium-card glass-card">
+        <div class="podium-top">
+          <div>
+            <div class="micro-label">STAGE 01 · FROSTLINE COMPLETE</div>
+            <h2 id="podium-heading" class="podium-heading">1ST PLACE</h2>
+          </div>
+          <span id="podium-record-badge" class="record-badge hidden">NEW PERSONAL BEST</span>
+        </div>
+
+        <div class="podium-stats-grid">
+          <div class="stat-box">
+            <span class="micro-label">TOTAL TIME</span>
+            <span id="stat-total-time" class="stat-val mono-val">00:00.00</span>
+          </div>
+          <div class="stat-box">
+            <span class="micro-label">BEST LAP</span>
+            <span id="stat-best-lap" class="stat-val mono-val">00:00.00</span>
+          </div>
+          <div class="stat-box">
+            <span class="micro-label">TOP SPEED</span>
+            <span id="stat-top-speed" class="stat-val mono-val">0 KM/H</span>
+          </div>
+          <div class="stat-box">
+            <span class="micro-label">DRIFT DISTANCE</span>
+            <span id="stat-drift-dist" class="stat-val mono-val">0 m</span>
+          </div>
+          <div class="stat-box">
+            <span class="micro-label">AIRTIME</span>
+            <span id="stat-airtime" class="stat-val mono-val">0.0 s</span>
+          </div>
+        </div>
+
+        <div class="standings-table" id="podium-standings"></div>
+
+        <div class="podium-actions">
+          <button id="btn-race-again" class="btn btn-primary" type="button">RACE AGAIN</button>
+          <button id="btn-podium-roam" class="btn btn-secondary" type="button">FREE ROAM</button>
+          <button id="btn-podium-menu" class="btn btn-ghost" type="button">MAIN MENU</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MOBILE TOUCH CONTROLS (Auto-shown on coarse pointer) -->
+    <div id="touch-controls" class="touch-controls hidden" aria-label="Touch Controls">
+      <div class="touch-left">
+        <button id="touch-left" class="touch-btn" type="button" aria-label="Steer Left">◀</button>
+        <button id="touch-right" class="touch-btn" type="button" aria-label="Steer Right">▶</button>
+      </div>
+      <div class="touch-center-mini">
+        <button id="touch-reset" class="touch-mini-btn" type="button">RESET</button>
+        <button id="touch-cam" class="touch-mini-btn" type="button">CAM</button>
+      </div>
+      <div class="touch-right">
+        <button id="touch-handbrake" class="touch-btn touch-hb" type="button">DRIFT</button>
+        <button id="touch-brake" class="touch-btn touch-brake" type="button">BRAKE</button>
+        <button id="touch-gas" class="touch-btn touch-gas" type="button">GAS</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
